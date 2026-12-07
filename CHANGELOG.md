@@ -2,6 +2,15 @@
 
 All notable changes to `SafeLatch` (`safelatch`, formerly `agy-guard`) will be documented in this file.
 
+## [0.3.2] - 2026-12-07
+
+### Security & Integrity Hardening (Community Feedback Release)
+- **Snapshot Store `G004` Self-Defense & Blob SHA-256 Restore Verification**: Added SafeLatch snapshot store roots (`~/.safelatch/snapshots`, `~/.gemini/antigravity/plugin_data/safelatch/snapshots`, and `SAFELATCH_DATA_DIR` / `PLUGIN_DATA` snapshot dirs) to non-overridable `G004` (`deny`) protection, and added pre-write SHA-256 integrity verification of historical snapshot blobs in `safelatch restore` (including `--dry-run`) so tampered or corrupted blobs abort cleanly before touching any workspace file.
+- **Explicit Quota-Skip Visibility in Snapshot Manifests**: Recorded oversized files skipped by `maxFileBytes` / `maxSnapshotBytes` inside `manifest.json` (`skipped[]`) without aborting sibling files in the same command, and surfaced skipped entries directly in `safelatch snapshots`, `safelatch diff`, and `safelatch restore` (`captureSkipped`).
+- **Cross-Host Empty-Stdin Fail-Safe & `safelatch status --probe`**: Extended empty-stdin fail-ask handling in `src/hook/main.ts` to Claude Code (`claude-pre-tool-use`) and Cursor (`cursor-before-*`) hooks, and added `safelatch status --probe` to inspect installed wrapper/bundle/manifest health and per-host missing-verdict fallback behavior.
+- **Expanded `A004` Unpinned Runner Detection**: Caught unpinned `uvx` invocations with value flags (e.g. `uvx --python 3.12 <pkg>`, `uvx --from <pkg>`), `uv tool run <pkg>`, and bare unpinned `npx`/`pnpx`/`bunx` commands while preserving 0 false positives on version-pinned specs and local scripts.
+- **Docs & Glama Packaging**: Removed the dead `404` upstream issue link from `README.md` / `README.zh-CN.md`, clarified that `A004` uses structural red-flag rules rather than an HTTPS allowlist, and added a minimal zero-dependency `Dockerfile` for Glama MCP tool inspection.
+
 ## [0.3.1] - 2026-12-03
 
 ### Fixed

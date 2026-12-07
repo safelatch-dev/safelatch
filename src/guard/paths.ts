@@ -430,6 +430,24 @@ export function isGuardSelfTamperPath(raw: string, ctx: PathContext): SensitiveP
     }
   }
 
+  const guardedSnapshotRoots: string[] = [
+    resolveTargetPath(api.join(ctx.homeDir, ".safelatch", "snapshots"), ctx),
+    resolveTargetPath(api.join(ctx.homeDir, ".agy-guard", "snapshots"), ctx),
+    resolveTargetPath(api.join(geminiHome, "antigravity", "plugin_data", "safelatch", "snapshots"), ctx),
+    resolveTargetPath(api.join(geminiHome, "antigravity", "plugin_data", "agy-guard", "snapshots"), ctx),
+  ];
+  for (const configuredDir of [ctx.env?.PLUGIN_DATA, ctx.env?.SAFELATCH_DATA_DIR, ctx.env?.AGY_GUARD_DATA_DIR]) {
+    if (configuredDir?.trim()) {
+      guardedSnapshotRoots.push(resolveTargetPath(api.join(configuredDir.trim(), "snapshots"), ctx));
+    }
+  }
+  for (const snapRoot of guardedSnapshotRoots) {
+    const realRoot = canonical(snapRoot);
+    if (isInsideRoot(resolved, snapRoot, platform) || isInsideRoot(realTarget, realRoot, platform)) {
+      return { matched: true, label: "SafeLatch snapshot store" };
+    }
+  }
+
   const guardedConfigFiles: string[] = [
     ...(ctx.protectedPaths ?? []).map((entry) => resolveTargetPath(entry, ctx)),
     resolveTargetPath(api.join(ctx.homeDir, ".safelatch", "config.json"), ctx),

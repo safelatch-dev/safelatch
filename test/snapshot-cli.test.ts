@@ -512,3 +512,80 @@ test("restoreSnapshot cleanly overwrites read-only files on Windows and POSIX", 
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("restoreSnapshot aborts before writing if a historical blob fails SHA-256 verification", () => {
+  const { tmp, ws, dataDir, ctx } = makeTempWorkspace();
+  try {
+    fs.writeFileSync(path.join(ws, "a.txt"), "clean-a\n", "utf8");
+    fs.writeFileSync(path.join(ws, "b.txt"), "clean-b\n", "utf8");
+    const snapId = capturePreToolSnapshot({
+      toolName: "write_file",
+      fileTargets: ["a.txt", "b.txt"],
+      ctx,
+      config: DEFAULT_CONFIG,
+      dataDir,
+      stepIdx: 31,
+    });
+    assert.ok(snapId);
+
+    const snap = listSnapshots(ws, dataDir, tmp).find((s) => s.id === snapId)!;
+    const bSha = snap.files.find((f) => f.rel === "b.txt")!.sha256!;
+    const blobPath = path.join(dataDir, "snapshots", "blobs", bSha.slice(0, 2), bSha);
+    fs.writeFileSync(blobPath, "POISONED-CONTENT\n", "utf8");
+
+    fs.writeFileSync(path.join(ws, "a.txt"), "edited-a\n", "utf8");
+    fs.writeFileSync(path.join(ws, "b.txt"), "edited-b\n", "utf8");
+
+    assert.throws(
+      () => restoreSnapshot(ws, dataDir, snapId, { dryRun: true, homeDir: tmp }),
+      /failed SHA-256 integrity check/,
+    );
+    assert.throws(
+      () => restoreSnapshot(ws, dataDir, snapId, { dryRun: false, homeDir: tmp }),
+      /failed SHA-256 integrity check/,
+    );
+    // Neither file should have been touched when blob b.txt failed pre-write integrity validation
+    assert.equal(fs.readFileSync(path.join(ws, "a.txt"), "utf8"), "edited-a\n");
+    assert.equal(fs.readFileSync(path.join(ws, "b.txt"), "utf8"), "edited-b\n");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("oversized skipped files are recorded in manifest and surfaced in snapshots, diff, and restore", () => {
+  const { tmp, ws, dataDir, ctx } = makeTempWorkspace();
+  try {
+    fs.writeFileSync(path.join(ws, "small.txt"), "before\n", "utf8");
+    fs.writeFileSync(path.join(ws, "big.bin"), Buffer.alloc(1024, 65));
+    const smallLimitCfg = {
+      ...DEFAULT_CONFIG,
+      snapshot: { ...DEFAULT_CONFIG.snapshot, maxFileBytes: 100 },
+    };
+    const snapId = capturePreToolSnapshot({
+      toolName: "run_command",
+      commandLine: "rm big.bin small.txt",
+      fileTargets: [],
+      ctx,
+      config: smallLimitCfg,
+      dataDir,
+      stepIdx: 32,
+    });
+    assert.ok(snapId);
+
+    const cliOpts = { cwd: ws, homeDir: tmp, dataDir };
+    const listRes = runCli(["snapshots"], cliOpts);
+    assert.equal(listRes.exitCode, 0);
+    assert.match(listRes.stdout, /\[skipped 1: big\.bin\]/);
+
+    const diffRes = runCli(["diff", snapId], cliOpts);
+    assert.equal(diffRes.exitCode, 0);
+    assert.match(diffRes.stdout, /Note: 1 file\(s\) skipped during capture: big\.bin/);
+
+    const restoreRes = runCli(["restore", snapId, "--dry-run"], cliOpts);
+    assert.equal(restoreRes.exitCode, 0);
+    const parsed = JSON.parse(restoreRes.stdout) as { captureSkipped?: Array<{ rel: string }> };
+    assert.equal(parsed.captureSkipped?.[0]?.rel, "big.bin");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

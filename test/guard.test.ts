@@ -274,3 +274,38 @@ test("relative write checks use the known location of the current command segmen
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("G004 hard-denies shell and file tampering against SafeLatch snapshot stores", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "safelatch-guard-snap-"));
+  try {
+    const ws = path.join(tmp, "ws");
+    const customData = path.join(tmp, "custom-data");
+    fs.mkdirSync(ws, { recursive: true });
+    fs.mkdirSync(path.join(customData, "snapshots", "blobs"), { recursive: true });
+    const ctx = { cwd: ws, workspacePaths: [ws], homeDir: tmp, env: { SAFELATCH_DATA_DIR: customData } };
+
+    const rmDefault = evaluateCommand(`rm -rf "${path.join(tmp, ".safelatch", "snapshots")}"`, ctx);
+    assert.equal(rmDefault?.ruleId, "G004");
+    assert.equal(rmDefault?.decision, "deny");
+
+    const rmCustom = evaluateCommand(`rm -rf "${path.join(customData, "snapshots", "blobs")}"`, ctx);
+    assert.equal(rmCustom?.ruleId, "G004");
+    assert.equal(rmCustom?.decision, "deny");
+
+    const writeBlob = evaluateFileWrite([path.join(customData, "snapshots", "blobs", "ab", "deadbeef")], ctx);
+    assert.equal(writeBlob?.ruleId, "G004");
+    assert.equal(writeBlob?.decision, "deny");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("G107 triggers at exact recursion depth 5 while depth 4 still parses cleanly", () => {
+  const ctx = { cwd: "/ws", workspacePaths: ["/ws"], homeDir: "/home/dev", env: {} };
+  const depth4 = "echo $(echo $(echo $(echo $(echo ok))))";
+  const depth5 = "echo $(echo $(echo $(echo $(echo $(echo ok)))))";
+  assert.equal(evaluateCommand(depth4, ctx), null);
+  const match = evaluateCommand(depth5, ctx);
+  assert.equal(match?.ruleId, "G107");
+  assert.equal(match?.decision, "force_ask");
+});

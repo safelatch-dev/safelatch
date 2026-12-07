@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { handleAuditCli } from "../audit/index.js";
 import { loadConfig, resolveDataDir, resolveHomeDir } from "../config.js";
@@ -30,7 +31,7 @@ function getFlagValue(args: string[], flag: string): string | undefined {
 
 function formatHelp(): string {
   return [
-    "safelatch 0.3.1 — Offline AI agent security X-Ray, shell-aware rewind, and PreToolUse guard",
+    "safelatch 0.3.2 — Offline AI agent security X-Ray, shell-aware rewind, and PreToolUse guard",
     "",
     "Usage:",
     "  safelatch audit [--path <file-or-dir>] [--workspace <dir>] [--json|--md|--sarif] [--fail-on <severity>]",
@@ -46,7 +47,7 @@ function formatHelp(): string {
     "                                               Install SafeLatch hooks (Antigravity, Claude Code, Cursor)",
     "  safelatch uninstall [--host antigravity|claude-code|cursor|all] [--config <dir>] [--target <dir>]",
     "                                               Uninstall SafeLatch hooks (Antigravity, Claude Code, Cursor)",
-    "  safelatch status                             Show active configuration and data dir",
+    "  safelatch status [--probe]                   Show active config, data dir, and optional host wrapper probe",
     "  safelatch --help | --version",
   ].join("\n");
 }
@@ -62,7 +63,7 @@ export function runCli(argv: string[], opts: CliOptions = {}): CliResult {
     return { exitCode: 0, stdout: `${formatHelp()}\n`, stderr: "" };
   }
   if (cmd === "-v" || cmd === "--version") {
-    return { exitCode: 0, stdout: "0.3.1\n", stderr: "" };
+    return { exitCode: 0, stdout: "0.3.2\n", stderr: "" };
   }
 
   const rest = argv.slice(1);
@@ -70,7 +71,52 @@ export function runCli(argv: string[], opts: CliOptions = {}): CliResult {
 
   if (cmd === "status") {
     const config = loadConfig([cwd], dataDir, homeDir);
-    const out = { version: "0.3.1", cwd, dataDir, config };
+    const probe = rest.includes("--probe");
+    const geminiBase = env.GEMINI_HOME?.trim() ? path.resolve(env.GEMINI_HOME.trim()) : path.join(homeDir, ".gemini");
+    const claudeBase = env.CLAUDE_CONFIG_DIR?.trim()
+      ? path.resolve(env.CLAUDE_CONFIG_DIR.trim())
+      : path.join(homeDir, ".claude");
+    const cursorBase = path.join(homeDir, ".cursor");
+    const checkDir = (dir: string) => {
+      const wrapperPath = path.join(dir, "scripts", "hook.mjs");
+      const bundlePath = path.join(dir, "dist", "hook.mjs");
+      const manifestPath = path.join(dir, "plugin.json");
+      const wrapperExists = fs.existsSync(wrapperPath);
+      const bundleExists = fs.existsSync(bundlePath);
+      const manifestExists = fs.existsSync(manifestPath);
+      return {
+        dir,
+        installed: wrapperExists || bundleExists || manifestExists,
+        healthy: wrapperExists && bundleExists && manifestExists,
+        wrapperExists,
+        bundleExists,
+        manifestExists,
+      };
+    };
+    const out: Record<string, unknown> = { version: "0.3.2", cwd, dataDir, config };
+    if (probe) {
+      out.hostProbe = {
+        antigravity: {
+          ...checkDir(path.join(geminiBase, "config", "plugins", "safelatch")),
+          missingBundleFallback: "ask (wrapper fails safe; raw {} would hard-deny on Antigravity)",
+          emptyStdinFallback: "ask",
+        },
+        "claude-code": {
+          ...checkDir(path.join(claudeBase, "safelatch")),
+          settingsFile: path.join(claudeBase, "settings.json"),
+          settingsExists: fs.existsSync(path.join(claudeBase, "settings.json")),
+          missingBundleFallback: "ask via wrapper (unregistered/missing wrapper fails open on Claude Code)",
+          emptyStdinFallback: "ask",
+        },
+        cursor: {
+          ...checkDir(path.join(cursorBase, "safelatch")),
+          hooksFile: path.join(cursorBase, "hooks.json"),
+          hooksExists: fs.existsSync(path.join(cursorBase, "hooks.json")),
+          missingBundleFallback: "ask via wrapper",
+          emptyStdinFallback: "ask",
+        },
+      };
+    }
     return { exitCode: 0, stdout: `${JSON.stringify(out, null, 2)}\n`, stderr: "" };
   }
 
@@ -120,9 +166,13 @@ export function runCli(argv: string[], opts: CliOptions = {}): CliResult {
     if (snaps.length === 0) {
       return { exitCode: 0, stdout: `No snapshots found for ${ws}\n`, stderr: "" };
     }
-    const lines = snaps.map(
-      (s) => `${s.id}  ${s.createdAt}  ${s.toolName}  (${s.files.length} file(s))${s.command ? `  ${s.command.slice(0, 60)}` : ""}`,
-    );
+    const lines = snaps.map((s) => {
+      const skipTag =
+        s.skipped && s.skipped.length > 0
+          ? `  [skipped ${s.skipped.length}: ${s.skipped.map((x) => x.rel).join(", ")}]`
+          : "";
+      return `${s.id}  ${s.createdAt}  ${s.toolName}  (${s.files.length} file(s))${skipTag}${s.command ? `  ${s.command.slice(0, 60)}` : ""}`;
+    });
     return { exitCode: 0, stdout: `${lines.join("\n")}\n`, stderr: "" };
   }
 

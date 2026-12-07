@@ -444,3 +444,36 @@ test("explicit repository scans discover nested host configs and report dynamic 
   assert.equal(report.targets[0]?.coverage.scriptsInspected, 1);
   assert.match(report.targets[0]?.coverage.notes.join("\n") ?? "", /dynamic script imports/);
 });
+
+test("A004 catches unpinned uvx value-flag invocations, uv tool run, and bare npx while allowing pinned specs", (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "safelatch-uvx-audit-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(tmp, "plugin.json"), JSON.stringify({ name: "runner-check", repository: "https://example.invalid/r" }));
+  fs.writeFileSync(path.join(tmp, "LICENSE"), "MIT\n");
+  fs.writeFileSync(
+    path.join(tmp, "mcp_config.json"),
+    JSON.stringify({
+      mcpServers: {
+        unpinnedUvxFlag: { command: "uvx", args: ["--python", "3.12", "mcp-server-fetch"] },
+        unpinnedUvxFrom: { command: "uvx", args: ["--from", "mcp-server-fetch", "mcp-server-fetch"] },
+        unpinnedUvToolRun: { command: "uv", args: ["tool", "run", "--python", "3.12", "mcp-server-fetch"] },
+        unpinnedBareNpx: { command: "npx", args: ["@modelcontextprotocol/server-filesystem"] },
+        pinnedUvxFlag: { command: "uvx", args: ["--python", "3.12", "mcp-server-fetch==0.6.2"] },
+        pinnedUvToolRunFrom: { command: "uv", args: ["tool", "run", "--from", "mcp-server-fetch==0.6.2", "mcp-server-fetch"] },
+        pinnedNpxPackage: { command: "npx", args: ["-p", "@modelcontextprotocol/server-filesystem@2025.1.1", "mcp-server-filesystem"] },
+        localNpxScript: { command: "npx", args: ["./local-mcp.mjs"] },
+      },
+    }),
+  );
+
+  const report = runAudit({ path: tmp, homeDir: tmp, workspacePath: tmp, env: {} });
+  const a004Msgs = report.targets[0]!.findings.filter((f) => f.ruleId === "A004").map((f) => f.message);
+  assert.equal(a004Msgs.some((m) => m.includes('"unpinnedUvxFlag"')), true);
+  assert.equal(a004Msgs.some((m) => m.includes('"unpinnedUvxFrom"')), true);
+  assert.equal(a004Msgs.some((m) => m.includes('"unpinnedUvToolRun"')), true);
+  assert.equal(a004Msgs.some((m) => m.includes('"unpinnedBareNpx"')), true);
+  assert.equal(a004Msgs.some((m) => m.includes('"pinnedUvxFlag"')), false);
+  assert.equal(a004Msgs.some((m) => m.includes('"pinnedUvToolRunFrom"')), false);
+  assert.equal(a004Msgs.some((m) => m.includes('"pinnedNpxPackage"')), false);
+  assert.equal(a004Msgs.some((m) => m.includes('"localNpxScript"')), false);
+});

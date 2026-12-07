@@ -3,6 +3,7 @@
 
 
 // src/cli/runner.ts
+import fs9 from "node:fs";
 import path10 from "node:path";
 
 // src/audit/index.ts
@@ -152,7 +153,7 @@ function formatAuditSarif(report, workspaceRoot) {
         tool: {
           driver: {
             name: "SafeLatch",
-            semanticVersion: "0.3.1",
+            semanticVersion: "0.3.2",
             informationUri: "https://github.com/safelatch-dev/safelatch",
             rules: [...rulesById.values()]
           }
@@ -1261,18 +1262,97 @@ function classifyRemoteMcpUrl(srvName, rawUrl, file, findings) {
     );
   }
 }
+var UVX_VALUE_FLAGS = /* @__PURE__ */ new Set([
+  "-p",
+  "--python",
+  "--with",
+  "--with-editable",
+  "--with-requirements",
+  "--index",
+  "--index-url",
+  "--extra-index-url",
+  "--default-index",
+  "--index-strategy",
+  "--keyring-provider",
+  "--resolution",
+  "--prerelease",
+  "--exclude-newer",
+  "--directory",
+  "--project",
+  "--config-file",
+  "--cache-dir",
+  "-c",
+  "-C",
+  "--env-file",
+  "--python-preference",
+  "--python-fetch"
+]);
+var NPX_VALUE_FLAGS = /* @__PURE__ */ new Set([
+  "--registry",
+  "--cache",
+  "--userconfig",
+  "-c",
+  "--call",
+  "--shell",
+  "--node-options"
+]);
+function isPinnedPackageSpec(spec) {
+  return /@[0-9]+\.[0-9]+/.test(spec) || /==[0-9]+/.test(spec);
+}
+function extractRunnerPackageSpec(kind, args) {
+  const valueFlags = kind === "uvx" ? UVX_VALUE_FLAGS : NPX_VALUE_FLAGS;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--") return args[i + 1];
+    if (kind === "uvx") {
+      if (a === "--from" && i + 1 < args.length) return args[i + 1];
+      if (a.startsWith("--from=")) return a.slice("--from=".length);
+    } else {
+      if ((a === "-p" || a === "--package") && i + 1 < args.length) return args[i + 1];
+      if (a.startsWith("--package=")) return a.slice("--package=".length);
+    }
+    if (a.startsWith("-")) {
+      if (!a.includes("=") && valueFlags.has(a.toLowerCase())) {
+        i++;
+      }
+      continue;
+    }
+    return a;
+  }
+  return void 0;
+}
 function isUnpinnedDynamicCommand(cmd, args) {
-  const exe = cmd.trim().toLowerCase().replace(/^.*[/\\]/, "");
-  if (exe !== "npx" && exe !== "uvx" && exe !== "pnpx" && exe !== "bunx") {
+  const exe = cmd.trim().toLowerCase().replace(/^.*[/\\]/, "").replace(/\.exe$/i, "");
+  let runnerKind = null;
+  let effectiveArgs = args;
+  if (exe === "npx" || exe === "pnpx" || exe === "bunx") {
+    runnerKind = "npx";
+  } else if (exe === "uvx") {
+    runnerKind = "uvx";
+  } else if (exe === "uv") {
+    const subIdx = [];
+    for (let i = 0; i < args.length && subIdx.length < 2; i++) {
+      const tok = args[i];
+      if (tok.startsWith("-")) {
+        if (!tok.includes("=") && UVX_VALUE_FLAGS.has(tok.toLowerCase())) i++;
+        continue;
+      }
+      subIdx.push(i);
+    }
+    if (subIdx.length === 2 && args[subIdx[0]]?.toLowerCase() === "tool" && args[subIdx[1]]?.toLowerCase() === "run") {
+      runnerKind = "uvx";
+      effectiveArgs = args.slice(subIdx[1] + 1);
+    }
+  }
+  if (!runnerKind) return false;
+  const joined = effectiveArgs.join(" ");
+  if (/@latest\b/i.test(joined)) return true;
+  const pkgArg = extractRunnerPackageSpec(runnerKind, effectiveArgs);
+  if (!pkgArg) return false;
+  if (pkgArg.startsWith(".") || pkgArg.startsWith("/") || /^[a-zA-Z]:[\\/]/.test(pkgArg)) {
     return false;
   }
-  const joined = args.join(" ");
-  if (/@latest\b/i.test(joined)) return true;
-  const hasAutoInstallFlag = args.some((a) => a === "-y" || a === "--yes");
-  const pkgArg = args.find((a) => !a.startsWith("-"));
-  if (!pkgArg) return false;
-  const hasPinnedVersion = /@[0-9]+\.[0-9]+/.test(pkgArg) || /==[0-9]+/.test(pkgArg);
-  return (exe === "uvx" || hasAutoInstallFlag) && !hasPinnedVersion;
+  return !isPinnedPackageSpec(pkgArg);
 }
 function inspectMcpConfig(af, findings) {
   if (!af.content) return;
@@ -1991,6 +2071,23 @@ function isGuardSelfTamperPath(raw, ctx) {
     const realRoot = canonical(pluginRoot);
     if (isInsideRoot(resolved, pluginRoot, platform) || isInsideRoot(realTarget, realRoot, platform)) {
       return { matched: true, label: "installed SafeLatch plugin directory" };
+    }
+  }
+  const guardedSnapshotRoots = [
+    resolveTargetPath(api.join(ctx.homeDir, ".safelatch", "snapshots"), ctx),
+    resolveTargetPath(api.join(ctx.homeDir, ".agy-guard", "snapshots"), ctx),
+    resolveTargetPath(api.join(geminiHome, "antigravity", "plugin_data", "safelatch", "snapshots"), ctx),
+    resolveTargetPath(api.join(geminiHome, "antigravity", "plugin_data", "agy-guard", "snapshots"), ctx)
+  ];
+  for (const configuredDir of [ctx.env?.PLUGIN_DATA, ctx.env?.SAFELATCH_DATA_DIR, ctx.env?.AGY_GUARD_DATA_DIR]) {
+    if (configuredDir?.trim()) {
+      guardedSnapshotRoots.push(resolveTargetPath(api.join(configuredDir.trim(), "snapshots"), ctx));
+    }
+  }
+  for (const snapRoot of guardedSnapshotRoots) {
+    const realRoot = canonical(snapRoot);
+    if (isInsideRoot(resolved, snapRoot, platform) || isInsideRoot(realTarget, realRoot, platform)) {
+      return { matched: true, label: "SafeLatch snapshot store" };
     }
   }
   const guardedConfigFiles = [
@@ -3528,7 +3625,6 @@ function extractCommandTargets(commandLine, ctx) {
   return targets;
 }
 function collectFilesFromTarget(absTarget, wsRoot, maxFileBytes, collected, state) {
-  if (state.skippedReason) return;
   let lstat = null;
   try {
     lstat = fs7.lstatSync(absTarget);
@@ -3558,7 +3654,6 @@ function collectFilesFromTarget(absTarget, wsRoot, maxFileBytes, collected, stat
         collected,
         state
       );
-      if (state.skippedReason) return;
     }
     return;
   }
@@ -3568,11 +3663,19 @@ function collectFilesFromTarget(absTarget, wsRoot, maxFileBytes, collected, stat
   const parts = rel.split("/");
   if (parts.some((seg) => EXCLUDED_DIRS.has(seg))) return;
   if (lstat.size > maxFileBytes) {
-    state.skippedReason = `file ${rel} exceeds maxFileBytes (${lstat.size} > ${maxFileBytes})`;
+    state.skipped.push({
+      rel,
+      size: lstat.size,
+      reason: `exceeds maxFileBytes (${lstat.size} > ${maxFileBytes})`
+    });
     return;
   }
   if (state.totalBytes + lstat.size > state.maxSnapshotBytes) {
-    state.skippedReason = `snapshot exceeds maxSnapshotBytes (${state.maxSnapshotBytes})`;
+    state.skipped.push({
+      rel,
+      size: lstat.size,
+      reason: `exceeds maxSnapshotBytes (${state.maxSnapshotBytes})`
+    });
     return;
   }
   const bytes = fs7.readFileSync(absTarget);
@@ -3647,12 +3750,13 @@ function capturePreToolSnapshot(input) {
   const collected = /* @__PURE__ */ new Map();
   const state = {
     totalBytes: 0,
-    maxSnapshotBytes: input.config.snapshot.maxSnapshotBytes
+    maxSnapshotBytes: input.config.snapshot.maxSnapshotBytes,
+    skipped: []
   };
   for (const target of rawTargets) {
     const owner = findOwningWorkspace(target, wsRoots) ?? primaryWsRoot;
     if (owner !== primaryWsRoot) continue;
-    state.skippedReason = void 0;
+    const beforeSkipped = state.skipped.length;
     collectFilesFromTarget(
       target,
       primaryWsRoot,
@@ -3660,12 +3764,12 @@ function capturePreToolSnapshot(input) {
       collected,
       state
     );
-    if (state.skippedReason) {
+    for (const skippedEntry of state.skipped.slice(beforeSkipped)) {
       appendLog(input.dataDir, {
         t: (/* @__PURE__ */ new Date()).toISOString(),
         event: "SnapshotSkip",
         toolName: input.toolName,
-        error: state.skippedReason
+        error: `file ${skippedEntry.rel} ${skippedEntry.reason}`
       });
     }
   }
@@ -3708,7 +3812,8 @@ function capturePreToolSnapshot(input) {
     conversationId: input.conversationId,
     toolName: input.toolName,
     command: input.commandLine ?? (cmdLines.length > 0 ? cmdLines.join(" && ") : void 0),
-    files: entries
+    files: entries,
+    ...state.skipped.length > 0 ? { skipped: state.skipped } : {}
   };
   writeFileAtomic(path8.join(snapDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}
 `);
@@ -3959,6 +4064,10 @@ function diffSnapshot(workspaceRoot, dataDir, snapshotId, homeDir) {
       sections.push(...hunks);
     }
   }
+  if (snap.skipped && snap.skipped.length > 0) {
+    const details = snap.skipped.map((entry) => `${entry.rel} (${entry.reason})`).join(", ");
+    sections.push(`Note: ${snap.skipped.length} file(s) skipped during capture: ${details}`);
+  }
   return sections.length > 0 ? sections.join("\n") : "No differences between snapshot and current workspace.";
 }
 function readRestoreTarget(target) {
@@ -4000,7 +4109,19 @@ function restoreSnapshot(workspaceRoot, dataDir, snapshotId, opts = {}) {
     if (current && !current.isFile() && !opts.force) {
       throw new Error(`Restore stopped before changing files: "${entry.rel}" is no longer a regular file. Inspect it before using --force.`);
     }
-    plan.push({ rel: entry.rel, target, blob, current });
+    plan.push({ rel: entry.rel, target, blob, expectedSha256: entry.existed ? entry.sha256 : void 0, current });
+  }
+  for (const { rel, blob, expectedSha256 } of plan) {
+    if (!blob) continue;
+    if (!fs7.existsSync(blob)) throw new Error(`Restore source is no longer available: "${rel}"`);
+    if (expectedSha256) {
+      const actualSha256 = crypto.createHash("sha256").update(fs7.readFileSync(blob)).digest("hex");
+      if (actualSha256 !== expectedSha256) {
+        throw new Error(
+          `Restore stopped before changing files: snapshot blob for "${rel}" failed SHA-256 integrity check (expected ${expectedSha256}, got ${actualSha256}).`
+        );
+      }
+    }
   }
   let preRestoreSnapshotId;
   if (!opts.dryRun && plan.some((item) => item.current)) {
@@ -4033,9 +4154,17 @@ function restoreSnapshot(workspaceRoot, dataDir, snapshotId, opts = {}) {
   for (const { rel, blob } of plan) {
     if (blob && !fs7.existsSync(blob)) throw new Error(`Restore source is no longer available: "${rel}"`);
   }
-  for (const { rel, target, blob, current } of plan) {
+  for (const { rel, target, blob, expectedSha256, current } of plan) {
     if (!opts.dryRun) {
       const bytes = blob ? fs7.readFileSync(blob) : void 0;
+      if (bytes && expectedSha256) {
+        const actualSha256 = crypto.createHash("sha256").update(bytes).digest("hex");
+        if (actualSha256 !== expectedSha256) {
+          throw new Error(
+            `Restore stopped: snapshot blob for "${rel}" changed before write (expected ${expectedSha256}, got ${actualSha256}).`
+          );
+        }
+      }
       if (!isSafeRelativeChild(wsRoot, rel, true)) throw new Error(`Restore target changed: "${rel}"`);
       const now = readRestoreTarget(target);
       if (now?.isSymbolicLink() || !opts.force && (now?.ino !== current?.ino || now?.dev !== current?.dev || now?.ctimeMs !== current?.ctimeMs || now?.size !== current?.size)) {
@@ -4055,6 +4184,7 @@ function restoreSnapshot(workspaceRoot, dataDir, snapshotId, opts = {}) {
     restored,
     deleted,
     skipped,
+    ...snap.skipped && snap.skipped.length > 0 ? { captureSkipped: snap.skipped } : {},
     dryRun: Boolean(opts.dryRun)
   };
 }
@@ -4427,7 +4557,7 @@ function getFlagValue(args, flag) {
 }
 function formatHelp() {
   return [
-    "safelatch 0.3.1 \u2014 Offline AI agent security X-Ray, shell-aware rewind, and PreToolUse guard",
+    "safelatch 0.3.2 \u2014 Offline AI agent security X-Ray, shell-aware rewind, and PreToolUse guard",
     "",
     "Usage:",
     "  safelatch audit [--path <file-or-dir>] [--workspace <dir>] [--json|--md|--sarif] [--fail-on <severity>]",
@@ -4443,7 +4573,7 @@ function formatHelp() {
     "                                               Install SafeLatch hooks (Antigravity, Claude Code, Cursor)",
     "  safelatch uninstall [--host antigravity|claude-code|cursor|all] [--config <dir>] [--target <dir>]",
     "                                               Uninstall SafeLatch hooks (Antigravity, Claude Code, Cursor)",
-    "  safelatch status                             Show active configuration and data dir",
+    "  safelatch status [--probe]                   Show active config, data dir, and optional host wrapper probe",
     "  safelatch --help | --version"
   ].join("\n");
 }
@@ -4458,13 +4588,56 @@ function runCli(argv, opts = {}) {
 `, stderr: "" };
   }
   if (cmd === "-v" || cmd === "--version") {
-    return { exitCode: 0, stdout: "0.3.1\n", stderr: "" };
+    return { exitCode: 0, stdout: "0.3.2\n", stderr: "" };
   }
   const rest = argv.slice(1);
   const jsonMode = rest.includes("--json");
   if (cmd === "status") {
     const config = loadConfig([cwd], dataDir, homeDir);
-    const out = { version: "0.3.1", cwd, dataDir, config };
+    const probe = rest.includes("--probe");
+    const geminiBase = env.GEMINI_HOME?.trim() ? path10.resolve(env.GEMINI_HOME.trim()) : path10.join(homeDir, ".gemini");
+    const claudeBase = env.CLAUDE_CONFIG_DIR?.trim() ? path10.resolve(env.CLAUDE_CONFIG_DIR.trim()) : path10.join(homeDir, ".claude");
+    const cursorBase = path10.join(homeDir, ".cursor");
+    const checkDir = (dir) => {
+      const wrapperPath = path10.join(dir, "scripts", "hook.mjs");
+      const bundlePath = path10.join(dir, "dist", "hook.mjs");
+      const manifestPath = path10.join(dir, "plugin.json");
+      const wrapperExists = fs9.existsSync(wrapperPath);
+      const bundleExists = fs9.existsSync(bundlePath);
+      const manifestExists = fs9.existsSync(manifestPath);
+      return {
+        dir,
+        installed: wrapperExists || bundleExists || manifestExists,
+        healthy: wrapperExists && bundleExists && manifestExists,
+        wrapperExists,
+        bundleExists,
+        manifestExists
+      };
+    };
+    const out = { version: "0.3.2", cwd, dataDir, config };
+    if (probe) {
+      out.hostProbe = {
+        antigravity: {
+          ...checkDir(path10.join(geminiBase, "config", "plugins", "safelatch")),
+          missingBundleFallback: "ask (wrapper fails safe; raw {} would hard-deny on Antigravity)",
+          emptyStdinFallback: "ask"
+        },
+        "claude-code": {
+          ...checkDir(path10.join(claudeBase, "safelatch")),
+          settingsFile: path10.join(claudeBase, "settings.json"),
+          settingsExists: fs9.existsSync(path10.join(claudeBase, "settings.json")),
+          missingBundleFallback: "ask via wrapper (unregistered/missing wrapper fails open on Claude Code)",
+          emptyStdinFallback: "ask"
+        },
+        cursor: {
+          ...checkDir(path10.join(cursorBase, "safelatch")),
+          hooksFile: path10.join(cursorBase, "hooks.json"),
+          hooksExists: fs9.existsSync(path10.join(cursorBase, "hooks.json")),
+          missingBundleFallback: "ask via wrapper",
+          emptyStdinFallback: "ask"
+        }
+      };
+    }
     return { exitCode: 0, stdout: `${JSON.stringify(out, null, 2)}
 `, stderr: "" };
   }
@@ -4510,9 +4683,10 @@ function runCli(argv, opts = {}) {
       return { exitCode: 0, stdout: `No snapshots found for ${ws}
 `, stderr: "" };
     }
-    const lines = snaps.map(
-      (s) => `${s.id}  ${s.createdAt}  ${s.toolName}  (${s.files.length} file(s))${s.command ? `  ${s.command.slice(0, 60)}` : ""}`
-    );
+    const lines = snaps.map((s) => {
+      const skipTag = s.skipped && s.skipped.length > 0 ? `  [skipped ${s.skipped.length}: ${s.skipped.map((x) => x.rel).join(", ")}]` : "";
+      return `${s.id}  ${s.createdAt}  ${s.toolName}  (${s.files.length} file(s))${skipTag}${s.command ? `  ${s.command.slice(0, 60)}` : ""}`;
+    });
     return { exitCode: 0, stdout: `${lines.join("\n")}
 `, stderr: "" };
   }

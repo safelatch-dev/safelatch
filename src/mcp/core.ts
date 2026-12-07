@@ -183,7 +183,7 @@ export function processJsonRpcRequest(
       result: {
         protocolVersion,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "safelatch", version: "0.3.1" },
+        serverInfo: { name: "safelatch", version: "0.3.2" },
       },
     };
   }

@@ -1,13 +1,13 @@
 # SafeLatch vs. Alternatives
 
-SafeLatch v0.3.1 snapshots supported shell file changes in Antigravity so they can be undone. Antigravity supports rewind, runtime guarding, and offline audit. Claude Code also supports Bash and structured edit snapshots with the runtime guard. Cursor supports shell snapshots and permission decisions. All three support offline audit. See [running alongside cc-safety-net](#2-safelatch-vs-kenryu42cc-safety-net).
+SafeLatch v0.3.2 snapshots supported shell file changes in Antigravity so they can be undone. Antigravity supports rewind, runtime guarding, and offline audit. Claude Code also supports Bash and structured edit snapshots with the runtime guard. Cursor supports shell snapshots and permission decisions. All three support offline audit. See [running alongside cc-safety-net](#2-safelatch-vs-kenryu42cc-safety-net).
 
 ## Quick Matrix
 
 | Dimension | Antigravity Strict Mode + `/rewind` | `kenryu42/cc-safety-net` | Static Skill/MCP Scanners | **SafeLatch (`safelatch`)** |
 | :--- | :--- | :--- | :--- | :--- |
 | **Primary Strength** | OS terminal sandboxing + structured file-tool `/rewind` | Mature pre-execution shell command rules across 16 agents | Pre-install Markdown & manifest inspection | **Audit X-Ray (`audit`) + Antigravity Shell Rewind (`#851`) and `PreToolUse` Guard** |
-| **Time to First Value (TTFV)** | Immediate inside Antigravity | Passive until blocked | < 30 seconds CLI scan | **Read-only multi-host CLI after package acquisition (`npx -y safelatch@0.3.1 audit`)** |
+| **Time to First Value (TTFV)** | Immediate inside Antigravity | Passive until blocked | < 30 seconds CLI scan | **Read-only multi-host CLI after package acquisition (`npx -y safelatch@0.3.2 audit`)** |
 | **Capabilities & Network X-Ray** | — | — | Varies | **Yes (`hookEvents`, local/remote MCP endpoints, skills, rules)** |
 | **Multi-Host Discovery** | Antigravity only | 16 agents | Often single format | **Antigravity + Claude Code + Cursor (targeted config files)** |
 | **Shell-Mutation Rollback (`sed -i`, `>`, `Set-Content`)** | Misses direct shell writes (`google-antigravity#851`) | Explicitly out of scope (blocks only) | — | **Yes (`sha256` blobs + `existed: false` shell artifact cleanup)** |
@@ -41,4 +41,4 @@ SafeLatch v0.3.1 snapshots supported shell file changes in Antigravity so they c
 
 ## Upgrading from `agy-guard` (`0.1.0`)
 
-`agy-guard` has been renamed to **`SafeLatch` (`safelatch`)** to avoid ecosystem collisions with Antigravity helper scripts (`modue-harness`, `claude-foreman`, etc.) and follow Antigravity's strict plugin naming rules. Running `npx -y safelatch@0.3.1 install` automatically removes old `~/.gemini/config/plugins/agy-guard` hook entries so hooks never double-fire, while preserving access to `.agents/agy-guard.json` and legacy `~/.agy-guard/snapshots` history.
+`agy-guard` has been renamed to **`SafeLatch` (`safelatch`)** to avoid ecosystem collisions with Antigravity helper scripts (`modue-harness`, `claude-foreman`, etc.) and follow Antigravity's strict plugin naming rules. Running `npx -y safelatch@0.3.2 install` automatically removes old `~/.gemini/config/plugins/agy-guard` hook entries so hooks never double-fire, while preserving access to `.agents/agy-guard.json` and legacy `~/.agy-guard/snapshots` history.

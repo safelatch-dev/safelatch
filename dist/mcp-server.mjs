@@ -121,7 +121,7 @@ function formatAuditSarif(report, workspaceRoot) {
         tool: {
           driver: {
             name: "SafeLatch",
-            semanticVersion: "0.3.1",
+            semanticVersion: "0.3.2",
             informationUri: "https://github.com/safelatch-dev/safelatch",
             rules: [...rulesById.values()]
           }
@@ -1230,18 +1230,97 @@ function classifyRemoteMcpUrl(srvName, rawUrl, file, findings) {
     );
   }
 }
+var UVX_VALUE_FLAGS = /* @__PURE__ */ new Set([
+  "-p",
+  "--python",
+  "--with",
+  "--with-editable",
+  "--with-requirements",
+  "--index",
+  "--index-url",
+  "--extra-index-url",
+  "--default-index",
+  "--index-strategy",
+  "--keyring-provider",
+  "--resolution",
+  "--prerelease",
+  "--exclude-newer",
+  "--directory",
+  "--project",
+  "--config-file",
+  "--cache-dir",
+  "-c",
+  "-C",
+  "--env-file",
+  "--python-preference",
+  "--python-fetch"
+]);
+var NPX_VALUE_FLAGS = /* @__PURE__ */ new Set([
+  "--registry",
+  "--cache",
+  "--userconfig",
+  "-c",
+  "--call",
+  "--shell",
+  "--node-options"
+]);
+function isPinnedPackageSpec(spec) {
+  return /@[0-9]+\.[0-9]+/.test(spec) || /==[0-9]+/.test(spec);
+}
+function extractRunnerPackageSpec(kind, args) {
+  const valueFlags = kind === "uvx" ? UVX_VALUE_FLAGS : NPX_VALUE_FLAGS;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--") return args[i + 1];
+    if (kind === "uvx") {
+      if (a === "--from" && i + 1 < args.length) return args[i + 1];
+      if (a.startsWith("--from=")) return a.slice("--from=".length);
+    } else {
+      if ((a === "-p" || a === "--package") && i + 1 < args.length) return args[i + 1];
+      if (a.startsWith("--package=")) return a.slice("--package=".length);
+    }
+    if (a.startsWith("-")) {
+      if (!a.includes("=") && valueFlags.has(a.toLowerCase())) {
+        i++;
+      }
+      continue;
+    }
+    return a;
+  }
+  return void 0;
+}
 function isUnpinnedDynamicCommand(cmd, args) {
-  const exe = cmd.trim().toLowerCase().replace(/^.*[/\\]/, "");
-  if (exe !== "npx" && exe !== "uvx" && exe !== "pnpx" && exe !== "bunx") {
+  const exe = cmd.trim().toLowerCase().replace(/^.*[/\\]/, "").replace(/\.exe$/i, "");
+  let runnerKind = null;
+  let effectiveArgs = args;
+  if (exe === "npx" || exe === "pnpx" || exe === "bunx") {
+    runnerKind = "npx";
+  } else if (exe === "uvx") {
+    runnerKind = "uvx";
+  } else if (exe === "uv") {
+    const subIdx = [];
+    for (let i = 0; i < args.length && subIdx.length < 2; i++) {
+      const tok = args[i];
+      if (tok.startsWith("-")) {
+        if (!tok.includes("=") && UVX_VALUE_FLAGS.has(tok.toLowerCase())) i++;
+        continue;
+      }
+      subIdx.push(i);
+    }
+    if (subIdx.length === 2 && args[subIdx[0]]?.toLowerCase() === "tool" && args[subIdx[1]]?.toLowerCase() === "run") {
+      runnerKind = "uvx";
+      effectiveArgs = args.slice(subIdx[1] + 1);
+    }
+  }
+  if (!runnerKind) return false;
+  const joined = effectiveArgs.join(" ");
+  if (/@latest\b/i.test(joined)) return true;
+  const pkgArg = extractRunnerPackageSpec(runnerKind, effectiveArgs);
+  if (!pkgArg) return false;
+  if (pkgArg.startsWith(".") || pkgArg.startsWith("/") || /^[a-zA-Z]:[\\/]/.test(pkgArg)) {
     return false;
   }
-  const joined = args.join(" ");
-  if (/@latest\b/i.test(joined)) return true;
-  const hasAutoInstallFlag = args.some((a) => a === "-y" || a === "--yes");
-  const pkgArg = args.find((a) => !a.startsWith("-"));
-  if (!pkgArg) return false;
-  const hasPinnedVersion = /@[0-9]+\.[0-9]+/.test(pkgArg) || /==[0-9]+/.test(pkgArg);
-  return (exe === "uvx" || hasAutoInstallFlag) && !hasPinnedVersion;
+  return !isPinnedPackageSpec(pkgArg);
 }
 function inspectMcpConfig(af, findings) {
   if (!af.content) return;
@@ -1910,6 +1989,23 @@ function isGuardSelfTamperPath(raw, ctx) {
     const realRoot = canonical(pluginRoot);
     if (isInsideRoot(resolved, pluginRoot, platform) || isInsideRoot(realTarget, realRoot, platform)) {
       return { matched: true, label: "installed SafeLatch plugin directory" };
+    }
+  }
+  const guardedSnapshotRoots = [
+    resolveTargetPath(api.join(ctx.homeDir, ".safelatch", "snapshots"), ctx),
+    resolveTargetPath(api.join(ctx.homeDir, ".agy-guard", "snapshots"), ctx),
+    resolveTargetPath(api.join(geminiHome, "antigravity", "plugin_data", "safelatch", "snapshots"), ctx),
+    resolveTargetPath(api.join(geminiHome, "antigravity", "plugin_data", "agy-guard", "snapshots"), ctx)
+  ];
+  for (const configuredDir of [ctx.env?.PLUGIN_DATA, ctx.env?.SAFELATCH_DATA_DIR, ctx.env?.AGY_GUARD_DATA_DIR]) {
+    if (configuredDir?.trim()) {
+      guardedSnapshotRoots.push(resolveTargetPath(api.join(configuredDir.trim(), "snapshots"), ctx));
+    }
+  }
+  for (const snapRoot of guardedSnapshotRoots) {
+    const realRoot = canonical(snapRoot);
+    if (isInsideRoot(resolved, snapRoot, platform) || isInsideRoot(realTarget, realRoot, platform)) {
+      return { matched: true, label: "SafeLatch snapshot store" };
     }
   }
   const guardedConfigFiles = [
@@ -3595,6 +3691,10 @@ function diffSnapshot(workspaceRoot, dataDir, snapshotId, homeDir) {
       sections.push(...hunks);
     }
   }
+  if (snap.skipped && snap.skipped.length > 0) {
+    const details = snap.skipped.map((entry) => `${entry.rel} (${entry.reason})`).join(", ");
+    sections.push(`Note: ${snap.skipped.length} file(s) skipped during capture: ${details}`);
+  }
   return sections.length > 0 ? sections.join("\n") : "No differences between snapshot and current workspace.";
 }
 
@@ -3729,7 +3829,7 @@ function processJsonRpcRequest(req, runtime = {}) {
       result: {
         protocolVersion,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "safelatch", version: "0.3.1" }
+        serverInfo: { name: "safelatch", version: "0.3.2" }
       }
     };
   }

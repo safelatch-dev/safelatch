@@ -169,7 +169,7 @@ export function formatAuditSarif(report: AuditSummaryReport, workspaceRoot?: str
         tool: {
           driver: {
             name: "SafeLatch",
-            semanticVersion: "0.3.1",
+            semanticVersion: "0.3.2",
             informationUri: "https://github.com/safelatch-dev/safelatch",
             rules: [...rulesById.values()],
           },

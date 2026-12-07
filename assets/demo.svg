@@ -59,7 +59,7 @@
   <circle cx="26" cy="24" r="6" fill="#ef4444"/>
   <circle cx="46" cy="24" r="6" fill="#f59e0b"/>
   <circle cx="66" cy="24" r="6" fill="#10b981"/>
-  <text x="420" y="28" text-anchor="middle" class="title">safelatch v0.3.1 — audit · rewind · guard</text>
+  <text x="420" y="28" text-anchor="middle" class="title">safelatch v0.3.2 — audit · rewind · guard</text>
 
   <!-- Animated 12s progress bar -->
   <rect x="4" y="42" width="832" height="2.5" fill="#1e293b"/>
@@ -99,7 +99,7 @@
     <text x="34" y="75" class="tag accent">2/3 · OFFLINE MCP AND PLUGIN AUDIT</text>
 
     <text x="26" y="108" class="mono">
-      <tspan class="prompt">❯ </tspan><tspan class="cmd">npx -y safelatch@0.3.1 audit --workspace .</tspan><tspan class="cursor">▋</tspan>
+      <tspan class="prompt">❯ </tspan><tspan class="cmd">npx -y safelatch@0.3.2 audit --workspace .</tspan><tspan class="cursor">▋</tspan>
     </text>
     <text x="26" y="136" class="mono muted">SafeLatch offline security &amp; capability X-Ray (3 target(s), 3 finding(s))</text>
 
@@ -120,7 +120,7 @@
     <text x="26" y="370" class="mono">
       <tspan class="ok">[A 100/100]</tspan><tspan class="white"> [cursor] cursor (~/.cursor)</tspan>
     </text>
-    <text x="26" y="392" class="mono muted">  SARIF 2.1.0 ready:  uses: safelatch-dev/safelatch@v0.3.1  ·  100% offline, 0 bytes uploaded</text>
+    <text x="26" y="392" class="mono muted">  SARIF 2.1.0 ready:  uses: safelatch-dev/safelatch@v0.3.2  ·  100% offline, 0 bytes uploaded</text>
   </g>
 
   <!-- SCENE 3: Cross-Shell & Self-Defense Runtime Guard -->

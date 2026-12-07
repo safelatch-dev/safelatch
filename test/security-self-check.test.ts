@@ -115,7 +115,7 @@ test("Marketplace and Registry manifest fields match their publication contract"
 test("release versions, readme scope, and initial demo frame stay in sync", async () => {
   const read = (file: string) => fs.readFile(path.join(ROOT_DIR, file), "utf8");
   for (const file of ["package.json", "plugin.json", "server.json", "package-lock.json"]) {
-    assert.equal(JSON.parse(await read(file)).version, "0.3.1", file);
+    assert.equal(JSON.parse(await read(file)).version, "0.3.2", file);
   }
   for (const file of ["README.md", "README.zh-CN.md"]) {
     const readme = await read(file);
@@ -124,7 +124,7 @@ test("release versions, readme scope, and initial demo frame stay in sync", asyn
     assert.match(opening, /\| Cursor \|/);
     assert.match(opening, /COMPARISONS\.md#2-safelatch-vs-kenryu42cc-safety-net/);
     assert.match(readme, /GitHub Code Security/);
-    assert.doesNotMatch(readme, /0\.2\.0|0\.2\.1|0\.3\.0|Human-Only/);
+    assert.doesNotMatch(readme, /0\.2\.0|0\.2\.1|0\.3\.0|0\.3\.1|Human-Only|antigravity\/issues\/851/);
   }
   const demo = await read("assets/demo.svg");
   assert.match(demo, /class="s1" opacity="1"[\s\S]*?1\/3 · SHELL REWIND/);

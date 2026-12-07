@@ -1,11 +1,11 @@
 #!/usr/bin/env sh
 # SafeLatch local installer for macOS/Linux (from a verified local checkout or release tag)
 # Recommended zero-clone install:
-#   npx -y safelatch@0.3.1 install
+#   npx -y safelatch@0.3.2 install
 set -eu
 
 REPO_URL="${SAFELATCH_REPO:-https://github.com/safelatch-dev/safelatch.git}"
-REPO_REF="${SAFELATCH_REF:-v0.3.1}"
+REPO_REF="${SAFELATCH_REF:-v0.3.2}"
 GEMINI_BASE="${GEMINI_HOME:-${HOME}/.gemini}"
 PLUGIN_DIR="${GEMINI_BASE}/config/plugins/safelatch"
 
@@ -38,7 +38,7 @@ if [ "$#" -gt 0 ] && [ "$1" != "install" ] && [ -f "${PLUGIN_DIR}/scripts/instal
 fi
 
 if ! command -v git >/dev/null 2>&1; then
-  echo "Error: git is required for cloning. Or install directly via: npx -y safelatch@0.3.1 install" >&2
+  echo "Error: git is required for cloning. Or install directly via: npx -y safelatch@0.3.2 install" >&2
   exit 1
 fi
 

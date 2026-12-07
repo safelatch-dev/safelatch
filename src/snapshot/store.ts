@@ -24,6 +24,12 @@ export interface SnapshotFileEntry {
   existed: boolean;
 }
 
+export interface SnapshotSkippedEntry {
+  rel: string;
+  reason: string;
+  size?: number;
+}
+
 export interface SnapshotManifest {
   id: string;
   createdAt: string;
@@ -32,6 +38,7 @@ export interface SnapshotManifest {
   toolName: string;
   command?: string;
   files: SnapshotFileEntry[];
+  skipped?: SnapshotSkippedEntry[];
 }
 
 export interface SnapshotSummary extends SnapshotManifest {
@@ -57,6 +64,7 @@ export interface RestoreResult {
   restored: string[];
   deleted: string[];
   skipped: string[];
+  captureSkipped?: SnapshotSkippedEntry[];
   dryRun: boolean;
 }
 
@@ -191,10 +199,8 @@ function collectFilesFromTarget(
   wsRoot: string,
   maxFileBytes: number,
   collected: Map<string, { absPath: string; existed: boolean; bytes?: Buffer; size: number }>,
-  state: { totalBytes: number; maxSnapshotBytes: number; skippedReason?: string },
+  state: { totalBytes: number; maxSnapshotBytes: number; skipped: SnapshotSkippedEntry[] },
 ): void {
-  if (state.skippedReason) return;
-
   let lstat: fs.Stats | null = null;
   try {
     lstat = fs.lstatSync(absTarget);
@@ -226,7 +232,6 @@ function collectFilesFromTarget(
         collected,
         state,
       );
-      if (state.skippedReason) return;
     }
     return;
   }
@@ -238,11 +243,19 @@ function collectFilesFromTarget(
   if (parts.some((seg) => EXCLUDED_DIRS.has(seg))) return;
 
   if (lstat.size > maxFileBytes) {
-    state.skippedReason = `file ${rel} exceeds maxFileBytes (${lstat.size} > ${maxFileBytes})`;
+    state.skipped.push({
+      rel,
+      size: lstat.size,
+      reason: `exceeds maxFileBytes (${lstat.size} > ${maxFileBytes})`,
+    });
     return;
   }
   if (state.totalBytes + lstat.size > state.maxSnapshotBytes) {
-    state.skippedReason = `snapshot exceeds maxSnapshotBytes (${state.maxSnapshotBytes})`;
+    state.skipped.push({
+      rel,
+      size: lstat.size,
+      reason: `exceeds maxSnapshotBytes (${state.maxSnapshotBytes})`,
+    });
     return;
   }
 
@@ -332,15 +345,16 @@ export function capturePreToolSnapshot(input: CaptureSnapshotInput): string | un
     findOwningWorkspace(rawTargets[0]!, wsRoots) ?? path.resolve(wsRoots[0] ?? input.ctx.cwd);
 
   const collected = new Map<string, { absPath: string; existed: boolean; bytes?: Buffer; size: number }>();
-  const state: { totalBytes: number; maxSnapshotBytes: number; skippedReason?: string } = {
+  const state: { totalBytes: number; maxSnapshotBytes: number; skipped: SnapshotSkippedEntry[] } = {
     totalBytes: 0,
     maxSnapshotBytes: input.config.snapshot.maxSnapshotBytes,
+    skipped: [],
   };
 
   for (const target of rawTargets) {
     const owner = findOwningWorkspace(target, wsRoots) ?? primaryWsRoot;
     if (owner !== primaryWsRoot) continue;
-    state.skippedReason = undefined;
+    const beforeSkipped = state.skipped.length;
     collectFilesFromTarget(
       target,
       primaryWsRoot,
@@ -348,12 +362,12 @@ export function capturePreToolSnapshot(input: CaptureSnapshotInput): string | un
       collected,
       state,
     );
-    if (state.skippedReason) {
+    for (const skippedEntry of state.skipped.slice(beforeSkipped)) {
       appendLog(input.dataDir, {
         t: new Date().toISOString(),
         event: "SnapshotSkip",
         toolName: input.toolName,
-        error: state.skippedReason,
+        error: `file ${skippedEntry.rel} ${skippedEntry.reason}`,
       });
     }
   }
@@ -402,6 +416,7 @@ export function capturePreToolSnapshot(input: CaptureSnapshotInput): string | un
     toolName: input.toolName,
     command: input.commandLine ?? (cmdLines.length > 0 ? cmdLines.join(" && ") : undefined),
     files: entries,
+    ...(state.skipped.length > 0 ? { skipped: state.skipped } : {}),
   };
   writeFileAtomic(path.join(snapDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   return id;
@@ -690,6 +705,11 @@ export function diffSnapshot(workspaceRoot: string, dataDir: string, snapshotId:
     }
   }
 
+  if (snap.skipped && snap.skipped.length > 0) {
+    const details = snap.skipped.map((entry) => `${entry.rel} (${entry.reason})`).join(", ");
+    sections.push(`Note: ${snap.skipped.length} file(s) skipped during capture: ${details}`);
+  }
+
   return sections.length > 0 ? sections.join("\n") : "No differences between snapshot and current workspace.";
 }
 
@@ -726,7 +746,7 @@ export function restoreSnapshot(
   const deleted: string[] = [];
   const skipped: string[] = [];
 
-  const plan: Array<{ rel: string; target: string; blob?: string; current?: fs.Stats }> = [];
+  const plan: Array<{ rel: string; target: string; blob?: string; expectedSha256?: string; current?: fs.Stats }> = [];
   for (const entry of selected) {
     const target = isSafeRelativeChild(wsRoot, entry.rel, true);
     const blob = entry.existed && entry.sha256 && /^[0-9a-f]{64}$/.test(entry.sha256)
@@ -744,7 +764,20 @@ export function restoreSnapshot(
     if (current && !current.isFile() && !opts.force) {
       throw new Error(`Restore stopped before changing files: "${entry.rel}" is no longer a regular file. Inspect it before using --force.`);
     }
-    plan.push({ rel: entry.rel, target, blob, current });
+    plan.push({ rel: entry.rel, target, blob, expectedSha256: entry.existed ? entry.sha256 : undefined, current });
+  }
+
+  for (const { rel, blob, expectedSha256 } of plan) {
+    if (!blob) continue;
+    if (!fs.existsSync(blob)) throw new Error(`Restore source is no longer available: "${rel}"`);
+    if (expectedSha256) {
+      const actualSha256 = crypto.createHash("sha256").update(fs.readFileSync(blob)).digest("hex");
+      if (actualSha256 !== expectedSha256) {
+        throw new Error(
+          `Restore stopped before changing files: snapshot blob for "${rel}" failed SHA-256 integrity check (expected ${expectedSha256}, got ${actualSha256}).`,
+        );
+      }
+    }
   }
 
   let preRestoreSnapshotId: string | undefined;
@@ -786,9 +819,17 @@ export function restoreSnapshot(
     if (blob && !fs.existsSync(blob)) throw new Error(`Restore source is no longer available: "${rel}"`);
   }
 
-  for (const { rel, target, blob, current } of plan) {
+  for (const { rel, target, blob, expectedSha256, current } of plan) {
     if (!opts.dryRun) {
       const bytes = blob ? fs.readFileSync(blob) : undefined;
+      if (bytes && expectedSha256) {
+        const actualSha256 = crypto.createHash("sha256").update(bytes).digest("hex");
+        if (actualSha256 !== expectedSha256) {
+          throw new Error(
+            `Restore stopped: snapshot blob for "${rel}" changed before write (expected ${expectedSha256}, got ${actualSha256}).`,
+          );
+        }
+      }
       if (!isSafeRelativeChild(wsRoot, rel, true)) throw new Error(`Restore target changed: "${rel}"`);
       const now = readRestoreTarget(target);
       if (now?.isSymbolicLink() || (!opts.force &&
@@ -811,6 +852,7 @@ export function restoreSnapshot(
     restored,
     deleted,
     skipped,
+    ...(snap.skipped && snap.skipped.length > 0 ? { captureSkipped: snap.skipped } : {}),
     dryRun: Boolean(opts.dryRun),
   };
 }

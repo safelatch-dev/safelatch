@@ -1,6 +1,6 @@
 # CI and Git hook recipes
 
-Use SafeLatch **v0.3.1** in the examples below. Audit exits with `0` when the threshold is clear, `2` when a finding meets it, and `1` when the command cannot complete. The npm recipes may download the pinned package on first use. The scanner reads the selected inputs locally.
+Use SafeLatch **v0.3.2** in the examples below. Audit exits with `0` when the threshold is clear, `2` when a finding meets it, and `1` when the command cannot complete. The npm recipes may download the pinned package on first use. The scanner reads the selected inputs locally.
 
 ## GitHub Actions
 
@@ -26,7 +26,7 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: safelatch-dev/safelatch@v0.3.1
+      - uses: safelatch-dev/safelatch@v0.3.2
         with:
           path: .
           fail-on: high
@@ -65,7 +65,7 @@ jobs:
             category: safelatch-agent
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: safelatch-dev/safelatch@v0.3.1
+      - uses: safelatch-dev/safelatch@v0.3.2
         with:
           path: ${{ matrix.path }}
           fail-on: high
@@ -92,7 +92,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: safelatch-dev/safelatch@v0.3.1
+      - uses: safelatch-dev/safelatch@v0.3.2
         with:
           path: .
           fail-on: high
@@ -108,7 +108,7 @@ safelatch-audit:
   stage: test
   image: node:22-bookworm-slim
   script:
-    - npx -y safelatch@0.3.1 audit --path . --md --out-sarif safelatch.sarif --fail-on high
+    - npx -y safelatch@0.3.2 audit --path . --md --out-sarif safelatch.sarif --fail-on high
   artifacts:
     when: always
     paths:
@@ -118,7 +118,7 @@ safelatch-audit:
 On another runner with Node.js 20 or later, run this command from the checkout and collect `safelatch.sarif` as an artifact on success or failure. Use a fresh output path for each audit. SafeLatch refuses to overwrite an existing report.
 
 ```sh
-npx -y safelatch@0.3.1 audit --path . --md --out-sarif safelatch.sarif --fail-on high
+npx -y safelatch@0.3.2 audit --path . --md --out-sarif safelatch.sarif --fail-on high
 ```
 
 ## Local Git pre-commit hook
@@ -147,6 +147,6 @@ git checkout-index --all --prefix="$stage_dir/" || exit $?
 
 (
   cd "$stage_dir" || exit $?
-  npx -y safelatch@0.3.1 audit --path . --fail-on high
+  npx -y safelatch@0.3.2 audit --path . --fail-on high
 )
 ```

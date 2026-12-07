@@ -49,8 +49,8 @@ async function runCliHook(): Promise<void> {
     } catch (err) {
       parseError = `Malformed hook JSON stdin: ${String(err)}`;
     }
-  } else if (!parseError && mode === "pre-tool-use" && !raw.trim()) {
-    parseError = "Empty PreToolUse stdin payload";
+  } else if (!parseError && mode !== "session-start" && !raw.trim()) {
+    parseError = `Empty ${mode} stdin payload`;
   }
 
   const out =

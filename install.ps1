@@ -1,6 +1,6 @@
 # SafeLatch local installer for Windows PowerShell (from a verified local checkout or release archive)
 # Recommended zero-clone install:
-#   npx -y safelatch@0.3.1 install
+#   npx -y safelatch@0.3.2 install
 # Local checkout usage:
 #   .\install.ps1
 #   .\install.ps1 status
@@ -22,7 +22,7 @@ $__safelatchState = @{ ExitCode = 0 }
   param([string[]]$InputArgs = @(), [string]$ScriptRoot = "", [bool]$IsFile = $false, [hashtable]$State)
   $ErrorActionPreference = "Continue"
   $defaultRepo = "https://github.com/safelatch-dev/safelatch.git"
-  $defaultRef = "v0.3.1"
+  $defaultRef = "v0.3.2"
 
   if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
     [Console]::Error.WriteLine("Node.js >= 20 is required. Install Node.js first: https://nodejs.org/")
@@ -61,7 +61,7 @@ $__safelatchState = @{ ExitCode = 0 }
   }
 
   if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-    [Console]::Error.WriteLine("git is required for cloning. Or install directly via: npx -y safelatch@0.3.1 install")
+    [Console]::Error.WriteLine("git is required for cloning. Or install directly via: npx -y safelatch@0.3.2 install")
     $State.ExitCode = 1
     return
   }

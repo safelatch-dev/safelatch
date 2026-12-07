@@ -16,7 +16,7 @@ test("MCP exposes exact 4 read-only safelatch tools (no restore) + legacy aliase
   }) as { result: { protocolVersion: string; serverInfo: { name: string; version: string } } };
   assert.equal(initResp.result.protocolVersion, "2025-03-26");
   assert.equal(initResp.result.serverInfo.name, "safelatch");
-  assert.equal(initResp.result.serverInfo.version, "0.3.1");
+  assert.equal(initResp.result.serverInfo.version, "0.3.2");
 
   const listResp = processJsonRpcRequest({
     jsonrpc: "2.0",

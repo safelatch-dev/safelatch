@@ -205,19 +205,111 @@ function classifyRemoteMcpUrl(
   // Standard HTTPS/WSS domain endpoints get 0 penalty and are listed in Capabilities X-Ray
 }
 
-function isUnpinnedDynamicCommand(cmd: string, args: string[]): boolean {
-  const exe = cmd.trim().toLowerCase().replace(/^.*[/\\]/, "");
-  if (exe !== "npx" && exe !== "uvx" && exe !== "pnpx" && exe !== "bunx") {
-    return false;
+const UVX_VALUE_FLAGS = new Set([
+  "-p",
+  "--python",
+  "--with",
+  "--with-editable",
+  "--with-requirements",
+  "--index",
+  "--index-url",
+  "--extra-index-url",
+  "--default-index",
+  "--index-strategy",
+  "--keyring-provider",
+  "--resolution",
+  "--prerelease",
+  "--exclude-newer",
+  "--directory",
+  "--project",
+  "--config-file",
+  "--cache-dir",
+  "-c",
+  "-C",
+  "--env-file",
+  "--python-preference",
+  "--python-fetch",
+]);
+
+const NPX_VALUE_FLAGS = new Set([
+  "--registry",
+  "--cache",
+  "--userconfig",
+  "-c",
+  "--call",
+  "--shell",
+  "--node-options",
+]);
+
+function isPinnedPackageSpec(spec: string): boolean {
+  return /@[0-9]+\.[0-9]+/.test(spec) || /==[0-9]+/.test(spec);
+}
+
+function extractRunnerPackageSpec(
+  kind: "npx" | "uvx",
+  args: string[],
+): string | undefined {
+  const valueFlags = kind === "uvx" ? UVX_VALUE_FLAGS : NPX_VALUE_FLAGS;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === "--") return args[i + 1];
+    if (kind === "uvx") {
+      if (a === "--from" && i + 1 < args.length) return args[i + 1];
+      if (a.startsWith("--from=")) return a.slice("--from=".length);
+    } else {
+      if ((a === "-p" || a === "--package") && i + 1 < args.length) return args[i + 1];
+      if (a.startsWith("--package=")) return a.slice("--package=".length);
+    }
+    if (a.startsWith("-")) {
+      if (!a.includes("=") && valueFlags.has(a.toLowerCase())) {
+        i++;
+      }
+      continue;
+    }
+    return a;
   }
-  const joined = args.join(" ");
+  return undefined;
+}
+
+function isUnpinnedDynamicCommand(cmd: string, args: string[]): boolean {
+  const exe = cmd.trim().toLowerCase().replace(/^.*[/\\]/, "").replace(/\.exe$/i, "");
+  let runnerKind: "npx" | "uvx" | null = null;
+  let effectiveArgs = args;
+
+  if (exe === "npx" || exe === "pnpx" || exe === "bunx") {
+    runnerKind = "npx";
+  } else if (exe === "uvx") {
+    runnerKind = "uvx";
+  } else if (exe === "uv") {
+    const subIdx: number[] = [];
+    for (let i = 0; i < args.length && subIdx.length < 2; i++) {
+      const tok = args[i]!;
+      if (tok.startsWith("-")) {
+        if (!tok.includes("=") && UVX_VALUE_FLAGS.has(tok.toLowerCase())) i++;
+        continue;
+      }
+      subIdx.push(i);
+    }
+    if (
+      subIdx.length === 2 &&
+      args[subIdx[0]!]?.toLowerCase() === "tool" &&
+      args[subIdx[1]!]?.toLowerCase() === "run"
+    ) {
+      runnerKind = "uvx";
+      effectiveArgs = args.slice(subIdx[1]! + 1);
+    }
+  }
+
+  if (!runnerKind) return false;
+  const joined = effectiveArgs.join(" ");
   if (/@latest\b/i.test(joined)) return true;
 
-  const hasAutoInstallFlag = args.some((a) => a === "-y" || a === "--yes");
-  const pkgArg = args.find((a) => !a.startsWith("-"));
+  const pkgArg = extractRunnerPackageSpec(runnerKind, effectiveArgs);
   if (!pkgArg) return false;
-  const hasPinnedVersion = /@[0-9]+\.[0-9]+/.test(pkgArg) || /==[0-9]+/.test(pkgArg);
-  return (exe === "uvx" || hasAutoInstallFlag) && !hasPinnedVersion;
+  if (pkgArg.startsWith(".") || pkgArg.startsWith("/") || /^[a-zA-Z]:[\\/]/.test(pkgArg)) {
+    return false;
+  }
+  return !isPinnedPackageSpec(pkgArg);
 }
 
 function inspectMcpConfig(af: AuditFile, findings: AuditFinding[]): void {

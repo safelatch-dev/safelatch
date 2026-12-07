@@ -110,4 +110,29 @@ test("host installation and uninstallation preserve unrelated Claude and Cursor 
     command: `rm -rf "${path.join(opts.homeDir, ".cursor", "safelatch")}"`, cwd: opts.cwd,
   }, opts);
   assert.match(JSON.stringify(tamperCursorDir), /"permission":"deny".*G004/);
+
+  // Empty stdin fails safe to explicit ask across Claude Code and Cursor hook wrappers
+  const emptyClaude = spawnSync(process.execPath, [wrapper, "claude-pre-tool-use", configPath], {
+    input: "", env, encoding: "utf8",
+  });
+  assert.equal(emptyClaude.status, 0, emptyClaude.stderr);
+  assert.match(emptyClaude.stdout, /"permissionDecision":"ask".*Empty claude-pre-tool-use stdin payload/);
+
+  const cursorWrapper = path.join(opts.homeDir, ".cursor", "safelatch", "scripts", "hook.mjs");
+  const emptyCursor = spawnSync(process.execPath, [cursorWrapper, "cursor-before-shell"], {
+    input: "", env, encoding: "utf8",
+  });
+  assert.equal(emptyCursor.status, 0, emptyCursor.stderr);
+  assert.match(emptyCursor.stdout, /"permission":"ask".*Empty cursor-before-shell stdin payload/);
+
+  // status --probe inspects installed wrappers and reports per-host fallback semantics
+  const probeRes = runCli(["status", "--probe"], { cwd: opts.cwd, homeDir: opts.homeDir, dataDir: opts.dataDir, env });
+  assert.equal(probeRes.exitCode, 0);
+  const probeJson = JSON.parse(probeRes.stdout) as {
+    hostProbe: Record<string, { installed: boolean; healthy: boolean; emptyStdinFallback: string }>;
+  };
+  assert.equal(probeJson.hostProbe.antigravity.healthy, true);
+  assert.equal(probeJson.hostProbe["claude-code"].healthy, true);
+  assert.equal(probeJson.hostProbe.cursor.healthy, true);
+  assert.equal(probeJson.hostProbe["claude-code"].emptyStdinFallback, "ask");
 });

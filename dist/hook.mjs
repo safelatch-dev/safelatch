@@ -499,6 +499,23 @@ function isGuardSelfTamperPath(raw, ctx) {
       return { matched: true, label: "installed SafeLatch plugin directory" };
     }
   }
+  const guardedSnapshotRoots = [
+    resolveTargetPath(api.join(ctx.homeDir, ".safelatch", "snapshots"), ctx),
+    resolveTargetPath(api.join(ctx.homeDir, ".agy-guard", "snapshots"), ctx),
+    resolveTargetPath(api.join(geminiHome, "antigravity", "plugin_data", "safelatch", "snapshots"), ctx),
+    resolveTargetPath(api.join(geminiHome, "antigravity", "plugin_data", "agy-guard", "snapshots"), ctx)
+  ];
+  for (const configuredDir of [ctx.env?.PLUGIN_DATA, ctx.env?.SAFELATCH_DATA_DIR, ctx.env?.AGY_GUARD_DATA_DIR]) {
+    if (configuredDir?.trim()) {
+      guardedSnapshotRoots.push(resolveTargetPath(api.join(configuredDir.trim(), "snapshots"), ctx));
+    }
+  }
+  for (const snapRoot of guardedSnapshotRoots) {
+    const realRoot = canonical(snapRoot);
+    if (isInsideRoot(resolved, snapRoot, platform) || isInsideRoot(realTarget, realRoot, platform)) {
+      return { matched: true, label: "SafeLatch snapshot store" };
+    }
+  }
   const guardedConfigFiles = [
     ...(ctx.protectedPaths ?? []).map((entry) => resolveTargetPath(entry, ctx)),
     resolveTargetPath(api.join(ctx.homeDir, ".safelatch", "config.json"), ctx),
@@ -2033,7 +2050,6 @@ function extractCommandTargets(commandLine, ctx) {
   return targets;
 }
 function collectFilesFromTarget(absTarget, wsRoot, maxFileBytes, collected, state) {
-  if (state.skippedReason) return;
   let lstat = null;
   try {
     lstat = fs5.lstatSync(absTarget);
@@ -2063,7 +2079,6 @@ function collectFilesFromTarget(absTarget, wsRoot, maxFileBytes, collected, stat
         collected,
         state
       );
-      if (state.skippedReason) return;
     }
     return;
   }
@@ -2073,11 +2088,19 @@ function collectFilesFromTarget(absTarget, wsRoot, maxFileBytes, collected, stat
   const parts = rel.split("/");
   if (parts.some((seg) => EXCLUDED_DIRS.has(seg))) return;
   if (lstat.size > maxFileBytes) {
-    state.skippedReason = `file ${rel} exceeds maxFileBytes (${lstat.size} > ${maxFileBytes})`;
+    state.skipped.push({
+      rel,
+      size: lstat.size,
+      reason: `exceeds maxFileBytes (${lstat.size} > ${maxFileBytes})`
+    });
     return;
   }
   if (state.totalBytes + lstat.size > state.maxSnapshotBytes) {
-    state.skippedReason = `snapshot exceeds maxSnapshotBytes (${state.maxSnapshotBytes})`;
+    state.skipped.push({
+      rel,
+      size: lstat.size,
+      reason: `exceeds maxSnapshotBytes (${state.maxSnapshotBytes})`
+    });
     return;
   }
   const bytes = fs5.readFileSync(absTarget);
@@ -2152,12 +2175,13 @@ function capturePreToolSnapshot(input) {
   const collected = /* @__PURE__ */ new Map();
   const state = {
     totalBytes: 0,
-    maxSnapshotBytes: input.config.snapshot.maxSnapshotBytes
+    maxSnapshotBytes: input.config.snapshot.maxSnapshotBytes,
+    skipped: []
   };
   for (const target of rawTargets) {
     const owner = findOwningWorkspace(target, wsRoots) ?? primaryWsRoot;
     if (owner !== primaryWsRoot) continue;
-    state.skippedReason = void 0;
+    const beforeSkipped = state.skipped.length;
     collectFilesFromTarget(
       target,
       primaryWsRoot,
@@ -2165,12 +2189,12 @@ function capturePreToolSnapshot(input) {
       collected,
       state
     );
-    if (state.skippedReason) {
+    for (const skippedEntry of state.skipped.slice(beforeSkipped)) {
       appendLog(input.dataDir, {
         t: (/* @__PURE__ */ new Date()).toISOString(),
         event: "SnapshotSkip",
         toolName: input.toolName,
-        error: state.skippedReason
+        error: `file ${skippedEntry.rel} ${skippedEntry.reason}`
       });
     }
   }
@@ -2213,7 +2237,8 @@ function capturePreToolSnapshot(input) {
     conversationId: input.conversationId,
     toolName: input.toolName,
     command: input.commandLine ?? (cmdLines.length > 0 ? cmdLines.join(" && ") : void 0),
-    files: entries
+    files: entries,
+    ...state.skipped.length > 0 ? { skipped: state.skipped } : {}
   };
   writeFileAtomic(path5.join(snapDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}
 `);
@@ -2644,8 +2669,8 @@ async function runCliHook() {
     } catch (err) {
       parseError = `Malformed hook JSON stdin: ${String(err)}`;
     }
-  } else if (!parseError && mode === "pre-tool-use" && !raw.trim()) {
-    parseError = "Empty PreToolUse stdin payload";
+  } else if (!parseError && mode !== "session-start" && !raw.trim()) {
+    parseError = `Empty ${mode} stdin payload`;
   }
   const out = mode === "session-start" ? handleSessionStartPayload(payload, { parseError }) : parseError ? mode === "pre-tool-use" ? handlePreToolUsePayload(payload, { parseError }) : hookFailureResponse(mode, parseError) : handleHostPreToolUse(payload, {
     mode,

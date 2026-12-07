@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "safelatch",
   "displayName": "SafeLatch",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Offline AI agent plugin, MCP & skill security and capability X-Ray auditor (Antigravity, Claude Code, Cursor), shell-aware pre-write snapshot rewind, and cross-shell PreToolUse runtime guard.",
   "logo": "assets/logo.svg",
   "author": {
